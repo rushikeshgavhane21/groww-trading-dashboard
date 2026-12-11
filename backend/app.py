@@ -10,6 +10,15 @@ ROOT=Path(__file__).resolve().parent.parent
 DATA=Path(os.getenv("DATA_DIR",str(ROOT/"data")))
 CONFIG=DATA/"risk_config.json"
 DEFAULT=RiskConfig()
+MODE_FILE=DATA/"execution_mode.json"
+VALID_MODES={"paper","manual","auto"}
+def load_mode():
+    try:
+        mode=json.loads(MODE_FILE.read_text()).get("mode","paper")
+        return mode if mode in VALID_MODES else "paper"
+    except Exception:
+        return "paper"
+
 def load_config():
     if CONFIG.exists():
         try: return validate_config(json.loads(CONFIG.read_text()))
@@ -45,6 +54,22 @@ def put_config(payload:ConfigInput):
         c=validate_config(payload.model_dump()); save_config(c)
         return {**c.__dict__,"calculated":calculate_limits(c)}
     except ValueError as e: raise HTTPException(status_code=422,detail=str(e))
+class ModeInput(BaseModel):
+    mode: str
+
+@app.get("/api/execution-mode")
+def get_execution_mode():
+    return {"mode":load_mode(),"execution_available":False,"note":"Mode selection is a preference only; live order execution is not implemented."}
+
+@app.put("/api/execution-mode")
+def set_execution_mode(payload:ModeInput):
+    mode=payload.mode.lower()
+    if mode not in VALID_MODES:
+        raise HTTPException(status_code=422,detail="Mode must be paper, manual or auto.")
+    DATA.mkdir(parents=True,exist_ok=True)
+    MODE_FILE.write_text(json.dumps({"mode":mode},indent=2))
+    return {"mode":mode,"execution_available":False,"note":"Selection saved. No live orders can be placed in this build."}
+
 @app.get("/api/market/status")
 def market_status():
     configured = bool(os.getenv("GROWW_ACCESS_TOKEN"))
