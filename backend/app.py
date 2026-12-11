@@ -45,6 +45,16 @@ def put_config(payload:ConfigInput):
         c=validate_config(payload.model_dump()); save_config(c)
         return {**c.__dict__,"calculated":calculate_limits(c)}
     except ValueError as e: raise HTTPException(status_code=422,detail=str(e))
+@app.get("/api/market/status")
+def market_status():
+    configured = bool(os.getenv("GROWW_ACCESS_TOKEN"))
+    return {
+        "provider": "Groww",
+        "configured": configured,
+        "connected": False,
+        "message": "Credentials are configured but live authentication has not yet been verified." if configured else "Groww access token is not configured on this server."
+    }
+
 @app.get("/api/opportunities")
 def opportunities():
     c=load_config()
