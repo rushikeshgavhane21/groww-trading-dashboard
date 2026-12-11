@@ -1,0 +1,53 @@
+import json, os
+from pathlib import Path
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from .risk_engine import RiskConfig, validate_config, calculate_limits, evaluate_opportunity
+
+ROOT=Path(__file__).resolve().parent.parent
+DATA=Path(os.getenv("DATA_DIR",str(ROOT/"data")))
+CONFIG=DATA/"risk_config.json"
+DEFAULT=RiskConfig()
+def load_config():
+    if CONFIG.exists():
+        try: return validate_config(json.loads(CONFIG.read_text()))
+        except Exception: pass
+    return DEFAULT
+def save_config(c):
+    DATA.mkdir(parents=True,exist_ok=True)
+    CONFIG.write_text(json.dumps(c.__dict__,indent=2))
+
+app=FastAPI(title="Groww Trading Intelligence",version="2.0.0")
+app.mount("/static",StaticFiles(directory=str(ROOT/"web")),name="static")
+class ConfigInput(BaseModel):
+    capital: float=Field(5000,gt=0)
+    daily_loss_limit: float=Field(200,gt=0)
+    daily_profit_target: float=Field(200,gt=0)
+    risk_per_trade_pct: float=Field(1,ge=.1,le=5)
+    max_entries_per_day: int=Field(2,ge=1,le=5)
+    style: str="balanced"
+    max_open_positions: int=1
+    allow_averaging_down: bool=False
+
+@app.get("/",response_class=HTMLResponse)
+def home(): return (ROOT/"web"/"index.html").read_text()
+@app.get("/api/health")
+def health(): return {"status":"ok","version":app.version,"execution_mode":"paper"}
+@app.get("/api/config")
+def get_config():
+    c=load_config()
+    return {**c.__dict__,"calculated":calculate_limits(c)}
+@app.put("/api/config")
+def put_config(payload:ConfigInput):
+    try:
+        c=validate_config(payload.model_dump()); save_config(c)
+        return {**c.__dict__,"calculated":calculate_limits(c)}
+    except ValueError as e: raise HTTPException(status_code=422,detail=str(e))
+@app.get("/api/opportunities")
+def opportunities():
+    c=load_config()
+    return {"status":"NO TRADE","message":"No verified market-data adapter is connected. No signals or contracts are fabricated.","risk":calculate_limits(c),"items":[]}
+@app.get("/api/strategy-preview")
+def strategy_preview(): return evaluate_opportunity(load_config(),None)
